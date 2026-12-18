@@ -1,0 +1,1 @@
+{"name": "Garage", "short_name": "Garage", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#09090a", "theme_color": "#09090a", "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"}]}
