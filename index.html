@@ -119,6 +119,14 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 .picks button{background:#141416;border:1px solid var(--line);border-radius:10px;padding:4px;height:96px}
 .picks button:hover,.picks button:focus-visible{border-color:var(--silver)}
 .picks img{width:100%;height:100%;object-fit:contain}
+.ver{display:grid;grid-template-columns:84px minmax(0,1fr);gap:8px 14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px}
+.ver .thumb{height:72px;display:grid;place-items:center;background:#141416;border-radius:10px;overflow:hidden;padding:4px}
+.ver b{font-weight:500;display:block}
+.vacts{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.vhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.vhead b{font-family:var(--serif);font-weight:400;font-size:22px}
+.vfilter{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;font-size:16px;margin:4px 0}
+.line.pg{grid-template-columns:minmax(0,1fr) auto}
 .status{font-size:14px;color:var(--mute);min-height:21px;margin-top:8px}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 </style>
@@ -151,7 +159,8 @@ const eur=n=>new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR',maxi
 const num=v=>{const n=parseFloat(String(v).replace(',','.'));return isFinite(n)?n:0};
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const uid=()=>Math.random().toString(36).slice(2,10);
-const EDITIONS=['Mainline','Premium','Car Culture','Boulevard','Team Transport','Red Line Club','Mystery Models','Multipack','Other'];
+const EDITIONS=['Mainline','Premium','Car Culture','Boulevard','Team Transport','Pop Culture','Fast & Furious','Retro Entertainment','Elite 64','Red Line Club','Collectors (HWC)','Convention','Mystery Models','Monster Trucks','Multipack','Hot Wheels id','Exklusiv (Händler)','Andere'];
+const SPECIAL={'':'Nein',th:'Treasure Hunt',sth:'Super Treasure Hunt',chase:'Chase',zamac:'ZAMAC',red:'Red Edition',ltd:'Limitiert',excl:'Exklusiv',conv:'Convention'};
 
 const seed=()=>[
  {name:'Porsche 911 GT3',series:'HW Exotics',edition:'Mainline',year:2024,colour:'Silber',hex:'#c3c7cd',th:'',pack:'boxed',status:'owned',paid:1.29,value:3},
@@ -192,8 +201,8 @@ function vis(c){
  return `<div class="none">${NOPIC}<span>${c.pack==='sealed'?'Mystery, versiegelt':'Noch kein Foto'}</span></div>`;
 }
 const API='https://hotwheels.fandom.com/api.php';
-async function wikiPages(name){
- const u=API+'?action=query&list=search&srlimit=5&format=json&origin=*&srsearch='+encodeURIComponent(name);
+async function wikiPages(name,n=5){
+ const u=API+'?action=query&list=search&srnamespace=0&srlimit='+n+'&format=json&origin=*&srsearch='+encodeURIComponent(name);
  const j=await (await fetch(u)).json();return (j.query?.search||[]).map(x=>x.title);
 }
 const SKIP=/logo|icon|flag|card_?art|wiki|placeholder|\.svg|\.gif/i;
@@ -209,6 +218,84 @@ async function wikiFind(c){
  if(col&&col!=='unbekannt')imgs.sort((a,b)=>(norm(b.title).includes(col)?1:0)-(norm(a.title).includes(col)?1:0));
  return imgs;
 }
+/* versions of a casting, read from its Hot Wheels wiki page */
+function grid(t){const g=[];[...t.rows].forEach((tr,r)=>{g[r]=g[r]||[];let c=0;[...tr.cells].forEach(td=>{while(g[r][c])c++;const rs=Math.max(1,+td.rowSpan||1),cs=Math.max(1,+td.colSpan||1);for(let i=0;i<rs;i++)for(let j=0;j<cs;j++)(g[r+i]=g[r+i]||[])[c+j]=td;c+=cs})});return g}
+const txt=el=>el?el.textContent.replace(/\s+/g,' ').trim():'';
+function picOf(el){const im=el&&el.querySelector('img');if(!im)return '';let u=im.getAttribute('data-src')||im.getAttribute('src')||'';if(!u||u.startsWith('data:'))return '';if(u.startsWith('//'))u='https:'+u;return u.replace(/\/scale-to-width-down\/\d+/,'/scale-to-width-down/600')}
+const COLS={col:/^col|^coll|^#/,year:/^year|^jahr/,series:/^series/,color:/^colou?r/,tampo:/^tampo/,toy:/^toy/,notes:/^note/,photo:/^photo|^image/};
+function parseVersions(html,page){
+ const doc=new DOMParser().parseFromString(html,'text/html'),out=[];
+ doc.querySelectorAll('table').forEach(t=>{
+  const g=grid(t);const hr=g.findIndex(r=>r&&r.length>3&&r.every(c=>c&&c.tagName==='TH'));if(hr<0)return;
+  const heads=g[hr].map(c=>txt(c).toLowerCase());const idx={};
+  for(const[k,re] of Object.entries(COLS)){const i=heads.findIndex(h=>re.test(h));if(i>=0)idx[k]=i}
+  if(idx.year==null||(idx.series==null&&idx.color==null))return;
+  for(let r=hr+1;r<g.length;r++){const row=g[r];if(!row||new Set(row).size<3||row.every(c=>c.tagName==='TH'))continue;
+   const v={page};for(const k of Object.keys(idx))v[k]=k==='photo'?picOf(row[idx.k]):txt(row[idx[k]]);
+   if(idx.photo!=null)v.photo=picOf(row[idx.photo]);
+   v.year=(String(v.year||'').match(/\d{4}/)||[''])[0];if(!v.year&&!v.series)continue;
+   out.push(v)}
+ });
+ return out;
+}
+async function wikiVersions(page){
+ const u=API+'?action=parse&format=json&formatversion=2&prop=text&redirects=1&origin=*&page='+encodeURIComponent(page);
+ const j=await (await fetch(u)).json();const h=j.parse?.text;return parseVersions(typeof h==='string'?h:h?.['*']||'',j.parse?.title||page);
+}
+function specialOf(v){const a=((v.series||'')+' '+(v.notes||'')).toLowerCase(),b=((v.series||'')+' '+(v.color||'')).toLowerCase();
+ if(/super\s*trea[s$]ure/.test(a))return 'sth';if(/trea[s$]ure\s*hunt/.test(a))return 'th';if(/\bchase\b/.test(a))return 'chase';
+ if(/red edition/.test(a))return 'red';if(/zamac/.test(b))return 'zamac';if(/convention/.test(a))return 'conv';if(/limited|produced|\bof \d|\d+ made/.test(a))return 'ltd';if(/exclusive/.test(a))return 'excl';return ''}
+function rangeOf(v){const s=(v.series||'').toLowerCase();
+ const m=[[/car culture/,'Car Culture'],[/boulevard/,'Boulevard'],[/team transport/,'Team Transport'],[/pop culture/,'Pop Culture'],[/fast\s*(&|and)\s*furious/,'Fast & Furious'],[/retro entertainment/,'Retro Entertainment'],[/elite\s*64/,'Elite 64'],[/red ?line club|\brlc\b/,'Red Line Club'],[/convention/,'Convention'],[/mystery/,'Mystery Models'],[/monster (truck|jam)/,'Monster Trucks'],[/\bhwc\b|collectors/,'Collectors (HWC)'],[/premium/,'Premium'],[/\bpack\b|-pack|\d+ ?pack/,'Multipack'],[/exclusive/,'Exklusiv (Händler)'],[/trea[s$]ure/,'Mainline'],[/mainline|^hw |new models|first editions/,'Mainline']];
+ for(const[r,n] of m)if(r.test(s))return n;if(/\d+\s*\/\s*\d+/.test(v.col||''))return 'Mainline';return (v.series||'').split(/[:(]/)[0].trim()||'Andere'}
+const isToyCode=s=>/^[a-z0-9]{4,6}$/i.test(s)&&/\d/.test(s)&&/[a-z]/i.test(s);
+const firstCode=s=>(String(s||'').match(/[A-Z0-9]{4,6}/i)||[''])[0].toUpperCase();
+const haveIt=v=>owned().some(c=>c.code&&norm(c.code)===norm(firstCode(v.toy))&&(!c.colour||norm(c.colour)===norm(v.color)));
+
+function wikiAdd(o={}){
+ const st=o.status||'owned';let vers=[],shown=40,added=new Set();
+ open(`<div class="head"><div><h2>${st==='hunting'?'Zur Jagdliste':'Autos hinzufügen'}</h2><p class="mute" style="margin:6px 0 0">Modellname oder Toy-Code eingeben, die richtige Version antippen, fertig. Alles wird aus dem Hot Wheels Wiki übernommen, und das Fenster bleibt fürs nächste Auto offen.</p></div><button class="x" data-close aria-label="Schließen">×</button></div>
+ <form id="wf" class="tools" style="margin-top:0"><input id="w-q" type="search" placeholder="z. B. Skyline oder HKG12" value="${esc(o.q||'')}" aria-label="Modellname oder Toy-Code" autocomplete="off"><button class="solid" type="submit">Suchen</button></form>
+ ${o.barcode?`<p class="mute small" style="margin:0">Barcode ${esc(o.barcode)} wird beim Hinzufügen mitgespeichert.</p>`:''}
+ <div class="status" id="w-msg" role="status"></div><div id="w-out"></div>
+ <div class="acts"><button class="ghost" id="w-manual" type="button">Nicht dabei? Selbst eintragen</button></div>`);
+ const msg=t=>$('#w-msg').textContent=t,out=$('#w-out');
+ const vk=v=>[v.page,v.toy,v.color,v.year,v.series].join('|');
+ const verHtml=(v,i)=>{const done=added.has(vk(v)),have=!done&&haveIt(v),sp=specialOf(v);
+  return `<div class="ver"><div class="thumb">${v.photo?`<img class="pic" src="${esc(v.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:`<div class="none">${NOPIC}</div>`}</div>
+  <div><b>${esc(v.year)} · ${esc(v.series||'')}</b><span class="mute small">${esc(v.color||'')}${v.toy?' · '+esc(v.toy):''}</span>${sp?`<div style="margin-top:4px">${spPill({th:sp})}</div>`:''}${have?'<div class="small" style="color:var(--silver);margin-top:4px">Schon in der Sammlung</div>':''}</div>
+  <div class="vacts">${done?'<span class="small" style="color:#8fd19e">Hinzugefügt</span>':`<button class="solid" type="button" data-wadd="${i}" data-wst="${st}">${st==='hunting'?'Jagen':'Hinzufügen'}</button>${st==='owned'?`<button class="ghost" type="button" data-wadd="${i}" data-wst="hunting">Jagen</button>`:''}`}</div></div>`};
+ const showVers=(title,list,note)=>{vers=list;shown=40;draw(title,note)};
+ const draw=(title,note)=>{const f=norm($('#w-f')?.value||'');const idx=vers.map((v,i)=>i).filter(i=>!f||norm(vers[i].year+vers[i].series+vers[i].color+vers[i].toy).includes(f));
+  out.innerHTML=`<div class="vhead"><button class="ghost" type="button" id="w-back">‹ Andere Modelle</button><b>${esc(title)}</b></div>${note?`<p class="mute small">${esc(note)}</p>`:''}
+  <input id="w-f" class="vfilter" type="search" placeholder="Filtern: Jahr, Serie, Farbe" value="${esc($('#w-f')?.value||'')}" aria-label="Versionen filtern">
+  <div class="list">${idx.slice(0,shown).map(i=>verHtml(vers[i],i)).join('')||'<p class="mute">Keine Version passt.</p>'}</div>${idx.length>shown?`<div class="acts"><button class="ghost" type="button" id="w-more">${idx.length-shown} weitere anzeigen</button></div>`:''}`;
+  const fi=$('#w-f');fi.oninput=()=>{const p=fi.selectionStart;draw(title,note);const n=$('#w-f');n.focus();n.setSelectionRange(p,p)};
+  $('#w-back').onclick=()=>search($('#w-q').value);const m=$('#w-more');if(m)m.onclick=()=>{shown+=40;draw(title,note)};
+ };
+ let pages=[];
+ async function openPage(title,code){msg('Versionen werden geladen…');out.innerHTML='';
+  try{let list=await wikiVersions(title);list.sort((a,b)=>(+b.year||0)-(+a.year||0));
+   if(code){const hit=list.filter(v=>norm(v.toy).includes(norm(code)));if(hit.length)list=hit}
+   msg(list.length?'':'Auf dieser Seite steht keine Versionsliste. Versuch ein anderes Modell oder trag es selbst ein.');
+   showVers(title,list,list.length?(code?`Versionen mit Toy-Code ${code}`:`${list.length} Versionen, neueste zuerst`):'')}catch(e){msg('Hot Wheels Wiki nicht erreichbar. Prüf die Verbindung.')}}
+ async function search(qs){qs=String(qs||'').trim();if(!qs){msg('Gib einen Modellnamen oder Toy-Code ein.');return}
+  msg('Suche im Hot Wheels Wiki…');out.innerHTML='';
+  try{pages=await wikiPages(qs,8);
+   if(!pages.length){msg('Nichts gefunden. Versuch nur den Modellnamen, z. B. "Skyline" statt "Nissan Skyline GT-R R34 blau".');return}
+   if(isToyCode(qs)){for(const p of pages.slice(0,3)){const list=await wikiVersions(p).catch(()=>[]);const hit=list.filter(v=>norm(v.toy).includes(norm(qs)));if(hit.length){msg('');showVers(p,hit,`Versionen mit Toy-Code ${qs.toUpperCase()}`);return}}}
+   msg('Welches Modell meinst du?');
+   out.innerHTML=`<div class="list">${pages.map((p,i)=>`<button class="line pg" type="button" data-wpage="${i}"><div><b>${esc(p)}</b></div><div class="r" aria-hidden="true">›</div></button>`).join('')}</div>`;
+  }catch(e){msg('Hot Wheels Wiki nicht erreichbar. Prüf die Verbindung.')}}
+ out.onclick=e=>{const pb=e.target.closest('[data-wpage]');if(pb){openPage(pages[+pb.dataset.wpage]);return}
+  const ab=e.target.closest('[data-wadd]');if(!ab)return;const i=+ab.dataset.wadd,v=vers[i],ws=ab.dataset.wst;
+  cars.push(blank({name:v.page,series:v.series||'',edition:rangeOf(v),year:+v.year||'',colour:v.color||'',code:firstCode(v.toy),th:specialOf(v),img:v.photo||'',imgTried:true,status:ws,barcode:o.barcode||'',}));
+  save();render();added.add(vk(v));const sc=out.scrollTop;draw($('.vhead b')?.textContent||v.page,$('.vhead + p')?.textContent||'');out.scrollTop=sc;
+  msg(`${v.page} (${v.color||v.year}) ${ws==='hunting'?'steht jetzt auf der Jagdliste':'ist jetzt in der Sammlung'}. Nächstes Auto suchen oder schließen.`)};
+ $('#wf').onsubmit=e=>{e.preventDefault();search($('#w-q').value)};
+ $('#w-manual').onclick=()=>{const qv=$('#w-q').value.trim();editor(blank({status:st,barcode:o.barcode||'',name:isToyCode(qv)?'':qv,code:isToyCode(qv)?qv.toUpperCase():''}),true)};
+ if(o.q)search(o.q);else setTimeout(()=>$('#w-q').focus(),60);
+}
 let looking=false;
 async function autoPics(){
  if(looking)return;looking=true;
@@ -217,14 +304,15 @@ async function autoPics(){
   try{const im=await wikiFind(c);if(im[0]){c.img=im[0].url;save();render()}}catch(e){}
  }}finally{looking=false}
 }
-function badges(c){let s='';if(c.th==='sth')s+='<span class="pill sth">Super Treasure Hunt</span>';else if(c.th==='th')s+='<span class="pill th">Treasure Hunt</span>';
+const spPill=c=>c.th==='sth'?'<span class="pill sth">Super Treasure Hunt</span>':c.th&&SPECIAL[c.th]?`<span class="pill th">${SPECIAL[c.th]}</span>`:'';
+function badges(c){let s=spPill(c);
  s+=`<span class="pill">${c.pack==='sealed'?'Versiegelt':c.pack==='loose'?'Ausgepackt':'OVP'}</span>`;const v=variants(c).length;if(v)s+=`<span class="pill">+${v} Farbe${v>1?'n':''}</span>`;return s}
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const variants=c=>cars.filter(o=>o.id!==c.id&&o.status==='owned'&&norm(o.name)===norm(c.name)&&norm(o.colour)!==norm(c.colour));
 const owned=()=>cars.filter(c=>c.status==='owned');
 
 /* links */
-const q=c=>encodeURIComponent(('Hot Wheels '+c.name+' '+(c.colour&&c.colour!=='Unbekannt'?c.colour:'')+' '+(c.th==='sth'?'Super Treasure Hunt':c.th==='th'?'Treasure Hunt':'')).replace(/\s+/g,' ').trim());
+const q=c=>encodeURIComponent(('Hot Wheels '+c.name+' '+(c.colour&&c.colour!=='Unbekannt'?c.colour:'')+' '+(c.th&&SPECIAL[c.th]?SPECIAL[c.th]:'')).replace(/\s+/g,' ').trim());
 const ebaySold=c=>'https://www.ebay.de/sch/i.html?_nkw='+q(c)+'&LH_Sold=1&LH_Complete=1';
 const ebayBuy=c=>'https://www.ebay.de/sch/i.html?_nkw='+q(c);
 const wiki=c=>'https://hotwheels.fandom.com/wiki/Special:Search?query='+encodeURIComponent(c.code||c.name);
@@ -237,7 +325,7 @@ const VIEWS=['show','garage','hunt','sold'];
 function header(){
  const o=owned();const v=o.reduce((a,c)=>a+num(c.value),0);
  $('#worth').textContent=eur(v);
- const th=o.filter(c=>c.th).length;
+ const th=o.filter(c=>c.th==='th'||c.th==='sth').length;
  $('#sub').textContent=o.length+' Auto'+(o.length===1?'':'s')+(th?' · '+th+' Treasure Hunt'+(th>1?'s':''):'');
  $('#title').textContent={show:'Die Garage',garage:'Sammlung',hunt:'Auf der Jagd',sold:'Verkauft'}[view];
  $('#exnote').innerHTML=cars.some(c=>c.example)?`<div class="note"><span>Die Autos hier sind ausgedachte Beispiele, Preise inklusive.</span><button class="ghost" id="clr">Beispiele entfernen</button></div>`:'';
@@ -260,9 +348,9 @@ function garage(){
  if(filter==='th')list=list.filter(c=>c.th);
  if(filter==='boxed'||filter==='loose'||filter==='sealed')list=list.filter(c=>c.pack===filter);
  if(filter==='variants')list=list.filter(c=>variants(c).length);
- const by={added:(a,b)=>String(b.added).localeCompare(String(a.added)),name:(a,b)=>a.name.localeCompare(b.name),series:(a,b)=>String(a.series).localeCompare(String(b.series))||a.name.localeCompare(b.name),edition:(a,b)=>EDITIONS.indexOf(a.edition)-EDITIONS.indexOf(b.edition)||a.name.localeCompare(b.name),year:(a,b)=>num(b.year)-num(a.year),value:(a,b)=>num(b.value)-num(a.value)};
+ const by={added:(a,b)=>String(b.added).localeCompare(String(a.added)),name:(a,b)=>a.name.localeCompare(b.name),series:(a,b)=>String(a.series).localeCompare(String(b.series))||a.name.localeCompare(b.name),edition:(a,b)=>String(a.edition).localeCompare(String(b.edition))||a.name.localeCompare(b.name),year:(a,b)=>num(b.year)-num(a.year),value:(a,b)=>num(b.value)-num(a.value)};
  list.sort(by[sort]);
- const chips=[['all','Alle'],['th','Treasure Hunts'],['variants','Farbvarianten'],['boxed','OVP'],['loose','Ausgepackt'],['sealed','Mystery versiegelt']];
+ const chips=[['all','Alle'],['th','Besondere (TH, STH, Chase …)'],['variants','Farbvarianten'],['boxed','OVP'],['loose','Ausgepackt'],['sealed','Mystery versiegelt']];
  return `<div class="tools"><input id="term" type="search" placeholder="Name, Serie, Farbe, Toy-Code suchen" value="${esc(term)}" aria-label="Suchen"><select id="sort" aria-label="Sortieren">${[['added','Zuletzt hinzugefügt'],['value','Wert, höchster zuerst'],['name','Name'],['series','Serie'],['edition','Edition'],['year','Jahr']].map(([k,l])=>`<option value="${k}"${k===sort?' selected':''}>${l}</option>`).join('')}</select><button class="solid" data-new="owned">Auto hinzufügen</button></div>
  <div class="chips">${chips.map(([k,l])=>`<button data-f="${k}" class="${k===filter?'on':''}">${l}</button>`).join('')}</div>
  ${list.length?`<div class="grid">${list.map(tile).join('')}</div>`:`<div class="empty">Nichts gefunden.</div>`}
@@ -273,7 +361,7 @@ const tile=c=>`<button class="tile" data-open="${esc(c.id)}"><div class="thumb">
 function hunt(){
  const h=cars.filter(c=>c.status==='hunting');
  return `<p class="mute">Autos, nach denen du suchst, mit ihrem aktuellen Preis. Scannst du eins im Laden, siehst du es sofort.</p><div class="acts" style="margin-top:0"><button class="solid" data-new="hunting">Zur Jagdliste</button></div>
- ${h.length?`<div class="list">${h.map(c=>`<button class="line" data-open="${esc(c.id)}"><div class="thumb">${vis(c)}</div><div><b>${esc(c.name)}</b><span class="mute small">${esc(c.series||c.edition)}${c.colour?' · '+esc(c.colour):''}</span><div style="margin-top:4px">${c.th==='sth'?'<span class="pill sth">Super Treasure Hunt</span>':c.th==='th'?'<span class="pill th">Treasure Hunt</span>':''}</div></div><div class="r">${c.value?eur(num(c.value)):'–'}<small>aktuell</small></div></button>`).join('')}</div>`:`<div class="empty">Noch nichts auf der Liste.</div>`}`;
+ ${h.length?`<div class="list">${h.map(c=>`<button class="line" data-open="${esc(c.id)}"><div class="thumb">${vis(c)}</div><div><b>${esc(c.name)}</b><span class="mute small">${esc(c.series||c.edition)}${c.colour?' · '+esc(c.colour):''}</span><div style="margin-top:4px">${spPill(c)}</div></div><div class="r">${c.value?eur(num(c.value)):'–'}<small>aktuell</small></div></button>`).join('')}</div>`:`<div class="empty">Noch nichts auf der Liste.</div>`}`;
 }
 
 function sold(){
@@ -337,12 +425,12 @@ function editor(c,isNew){
   <div class="full"><span class="mute small" id="e-phs">${c.photo?'Dein eigenes Foto.':c.img?'Foto aus dem Hot Wheels Wiki.':'Mach ein Foto oder gib den Namen ein und such eins online.'}</span><div class="picks" id="e-picks"></div></div>
   <label class="full">Name<input id="e-name" value="${esc(c.name)}" required placeholder="z. B. Porsche 911 GT3"></label>
   ${f('e-series','Serie',c.series,'text','placeholder="z. B. HW Exotics"')}
-  <label>Edition<select id="e-edition">${EDITIONS.map(x=>`<option${x===c.edition?' selected':''}>${x}</option>`).join('')}</select></label>
+  <label>Reihe<input id="e-edition" list="eds" value="${esc(c.edition)}" placeholder="z. B. Car Culture"><datalist id="eds">${[...new Set([...EDITIONS,...cars.map(x=>x.edition).filter(Boolean)])].map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist></label>
   ${f('e-year','Jahr',c.year,'number','inputmode="numeric"')}
   <label>Farbe<input id="e-colour" value="${esc(c.colour)}" placeholder="z. B. Rot"></label>
   ${f('e-code','Toy-Code (Rückseite)',c.code,'text','placeholder="z. B. HKG12" autocapitalize="characters"')}
   <label>Barcode<div class="pair"><input id="e-barcode" value="${esc(c.barcode)}" inputmode="numeric"><span class="ghost filebtn" style="flex:none">Scannen<input id="e-bscan" type="file" accept="image/*" capture="environment"></span></div></label>
-  <label>Treasure Hunt<select id="e-th"><option value="">Nein</option><option value="th"${c.th==='th'?' selected':''}>Treasure Hunt</option><option value="sth"${c.th==='sth'?' selected':''}>Super Treasure Hunt</option></select></label>
+  <label>Besonderheit<select id="e-th">${Object.entries(SPECIAL).map(([k,l])=>`<option value="${k}"${(c.th||'')===k?' selected':''}>${l}</option>`).join('')}</select></label>
   <label>Zustand<select id="e-pack"><option value="boxed"${c.pack==='boxed'?' selected':''}>OVP</option><option value="loose"${c.pack==='loose'?' selected':''}>Ausgepackt</option><option value="sealed"${c.pack==='sealed'?' selected':''}>Mystery, versiegelt</option></select></label>
   <label>Status<select id="e-status"><option value="owned"${c.status==='owned'?' selected':''}>In der Sammlung</option><option value="hunting"${c.status==='hunting'?' selected':''}>Auf der Jagd</option><option value="sold"${c.status==='sold'?' selected':''}>Verkauft</option></select></label>
   ${f('e-paid','Bezahlt (€)',c.paid||'','text','inputmode="decimal"')}
@@ -372,7 +460,7 @@ function editor(c,isNew){
  $('#ef').onsubmit=async e=>{e.preventDefault();
   const name=$('#e-name').value.trim();if(!name){$('#e-msg').textContent='Gib dem Auto zuerst einen Namen.';return}
   const st=$('#e-status').value;
-  const out={...c,name,series:$('#e-series').value.trim(),edition:$('#e-edition').value,year:$('#e-year').value?num($('#e-year').value):'',colour:$('#e-colour').value.trim(),code:$('#e-code').value.trim().toUpperCase(),barcode:$('#e-barcode').value.trim(),th:$('#e-th').value,pack:$('#e-pack').value,status:st,paid:num($('#e-paid').value),value:num($('#e-value').value),sold:num($('#e-sold').value),soldOn:st==='sold'?($('#e-soldon').value||c.soldOn||today()):c.soldOn,notes:$('#e-notes').value.trim(),example:false};
+  const out={...c,name,series:$('#e-series').value.trim(),edition:$('#e-edition').value.trim()||'Andere',year:$('#e-year').value?num($('#e-year').value):'',colour:$('#e-colour').value.trim(),code:$('#e-code').value.trim().toUpperCase(),barcode:$('#e-barcode').value.trim(),th:$('#e-th').value,pack:$('#e-pack').value,status:st,paid:num($('#e-paid').value),value:num($('#e-value').value),sold:num($('#e-sold').value),soldOn:st==='sold'?($('#e-soldon').value||c.soldOn||today()):c.soldOn,notes:$('#e-notes').value.trim(),example:false};
   if(photo){await pPut(out.id,photo);out.photo=true}
   if(webImg){out.img=webImg;if(out.photo){out.photo=false;pDel(out.id)}}
   if(norm(out.name)!==norm(c.name)&&!webImg)out.imgTried=false;
@@ -401,7 +489,7 @@ function check(raw){
  let h='';
  if(hu.length)h+=`<div class="result hunt"><h3>Auf deiner Jagdliste</h3><p class="mute small" style="margin:0">Nach dem suchst du.</p>${hu.map(li).join('')}</div>`;
  if(own.length)h+=`<div class="result own"><h3>Schon in der Sammlung</h3><p class="mute small" style="margin:0">${digits&&own.length>1?'Mehrere Autos können denselben Barcode haben, also Farbe prüfen.':'Prüf, ob die Farbe passt, bevor du es liegen lässt.'}</p>${own.map(li).join('')}</div>`;
- if(!hits.length)h+=`<div class="result"><h3>Nicht in der Sammlung</h3><p class="mute small" style="margin:0 0 12px">Nichts in der Sammlung passt zu ${esc(s)}.</p><div class="acts" style="margin-top:0"><button class="solid" data-add="${esc(s)}" data-st="owned">In die Sammlung</button><button class="ghost" data-add="${esc(s)}" data-st="hunting">Zur Jagdliste</button><a class="ghost" style="text-decoration:none" href="https://www.ebay.de/sch/i.html?_nkw=${encodeURIComponent('Hot Wheels '+s)}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">Was es wert ist</a></div></div>`;
+ if(!hits.length)h+=`<div class="result"><h3>Nicht in der Sammlung</h3><p class="mute small" style="margin:0 0 12px">Nichts in der Sammlung passt zu ${esc(s)}.</p><div class="acts" style="margin-top:0"><button class="solid" data-add="${esc(s)}" data-st="owned">Im Wiki suchen und hinzufügen</button><button class="ghost" data-add="${esc(s)}" data-st="hunting">Zur Jagdliste</button><a class="ghost" style="text-decoration:none" href="https://www.ebay.de/sch/i.html?_nkw=${encodeURIComponent('Hot Wheels '+s)}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">Was es wert ist</a></div></div>`;
  $('#s-out').innerHTML=h;fillPhotos();
 }
 
@@ -414,12 +502,12 @@ document.addEventListener('click',e=>{
  if(b.hasAttribute('data-close')){close();return}
  if(b.dataset.open){detail(b.dataset.open);return}
  if(b.dataset.f){filter=b.dataset.f;render();return}
- if(b.dataset.new){editor(blank({status:b.dataset.new}),true);return}
+ if(b.dataset.new){wikiAdd({status:b.dataset.new});return}
  if(b.dataset.edit){editor(cars.find(c=>c.id===b.dataset.edit),false);return}
  if(b.dataset.sell){const c=cars.find(x=>x.id===b.dataset.sell);editor({...c,status:'sold',soldOn:today()},false);setTimeout(()=>$('#e-sold')?.focus(),50);return}
  if(b.dataset.found){cars=cars.map(c=>c.id===b.dataset.found?{...c,status:'owned',added:today()}:c);save();close();view='garage';render();return}
  if(b.dataset.reveal){const c=cars.find(x=>x.id===b.dataset.reveal);editor({...c,pack:'loose',name:c.name==='Mystery-Auto'?'':c.name},false);return}
- if(b.dataset.add){const s=b.dataset.add;const d=/^\d{6,}$/.test(s.replace(/\s/g,''));editor(blank({status:b.dataset.st,barcode:d?s:'',name:d?'':s}),true);return}
+ if(b.dataset.add){const s=b.dataset.add;const d=/^\d{6,}$/.test(s.replace(/\s/g,''));wikiAdd({status:b.dataset.st,barcode:d?s:'',q:d?'':s});return}
 });
 
 const fromHash=()=>{const h=location.hash.slice(1);if(VIEWS.includes(h))view=h};

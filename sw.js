@@ -1,4 +1,4 @@
-const C='garage-v1';
+const C='garage-v2';
 const CORE=['./','./index.html','./manifest.webmanifest'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(CORE)).catch(()=>{}));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C&&k!=='garage-pics').map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
