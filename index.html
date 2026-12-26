@@ -193,6 +193,29 @@ let zx;
 const loadZX=()=>zx||(zx=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js';s.onload=()=>res(window.ZXing);s.onerror=()=>{zx=null;rej(new Error('load'))};document.head.appendChild(s)}));
 async function readCode(file){const Z=await loadZX();const url=await shrink(file,1600,.92);const h=new Map();h.set(Z.DecodeHintType.TRY_HARDER,true);const r=new Z.BrowserMultiFormatReader(h);const out=await r.decodeFromImageUrl(url);return out.getText()}
 
+/* toy code from a photo of the card's back (Tesseract, on the phone, loaded on first use) */
+let tp,tw;
+const loadTess=()=>tp||(tp=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=()=>res(window.Tesseract);s.onerror=()=>{tp=null;rej(new Error('load'))};document.head.appendChild(s)}));
+function ocrWorker(){if(!tw){tw=(async()=>{const T=await loadTess();const w=await T.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-',tessedit_pageseg_mode:'11'});return w})();tw.catch(()=>{tw=null})}return tw}
+const L2D={O:'0',Q:'0',D:'0',U:'0',I:'1',L:'1',J:'1',Z:'2',S:'5',B:'8',G:'6',T:'7',A:'4'},D2L={0:'O',1:'I',2:'Z',4:'A',5:'S',6:'G',7:'T',8:'B'};
+function codesIn(text){const exact=[],fixed=[];text=String(text).toUpperCase();
+ const dashed=[...text.matchAll(/([A-Z0-9]{5})-[A-Z0-9]{3,5}/g)].map(m=>m[1]);if(dashed.length){const d=codesIn(dashed.join(' '));if(d.length)return d}
+ for(const t of String(text).toUpperCase().split(/[^A-Z0-9]+/)){
+  if(t.length!==5||!/\d/.test(t)||!/[A-Z]/.test(t))continue;
+  const a=t.slice(0,3).replace(/\d/g,d=>D2L[d]||d)+t.slice(3).replace(/[A-Z]/g,c=>L2D[c]||c);
+  if(/^[A-Z]{3}\d{2}$/.test(a))(a===t?exact:fixed).push(a);
+  else{const b=t[0].replace(/\d/,d=>D2L[d]||d)+t.slice(1).replace(/[A-Z]/g,c=>L2D[c]||c);if(/^[A-Z]\d{4}$/.test(b))(b===t?exact:fixed).push(b)}
+ }return [...new Set([...exact,...fixed])].slice(0,4)}
+async function readToyCode(file){
+ const url=await shrink(file,1800,.92);const im=new Image();await new Promise((r,j)=>{im.onload=r;im.onerror=j;im.src=url});
+ const k=Math.min(1,1400/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.filter='grayscale(1) contrast(1.6)';x.drawImage(im,0,0,c.width,c.height);
+ const w=await ocrWorker();let r=await w.recognize(c);window.__ocr=r.data.text;let found=codesIn(r.data.text);
+ if(!found.length){r=await w.recognize(im);window.__ocr+='\n---\n'+r.data.text;found=codesIn(r.data.text)}return found;
+}
+const OCR_WAIT='Toy-Code wird gelesen… Beim ersten Mal dauert es etwas länger.';
+const OCR_NONE='Kein Toy-Code erkannt. Fotografier den Code (z. B. HKG12, steht meist neben dem Barcode) näher und gerade, mit gutem Licht, oder tipp ihn ein.';
+const OCR_FAIL='Texterkennung konnte nicht geladen werden. Prüf die Verbindung oder tipp den Code ein.';
+
 /* pictures: his own photo first, then a real photo from the Hot Wheels wiki */
 const NOPIC='<svg viewBox="0 0 64 40" aria-hidden="true"><path d="M4 28c0-4 3-6 9-7l9-2c4-5 10-8 18-8 7 0 12 3 16 7l4 1c2 1 3 3 3 5v4H4z"/><circle cx="16" cy="30" r="5"/><circle cx="48" cy="30" r="5"/></svg>';
 function vis(c){
@@ -256,6 +279,7 @@ function wikiAdd(o={}){
  const st=o.status||'owned';let vers=[],shown=40,added=new Set();
  open(`<div class="head"><div><h2>${st==='hunting'?'Zur Jagdliste':'Autos hinzufügen'}</h2><p class="mute" style="margin:6px 0 0">Modellname oder Toy-Code eingeben, die richtige Version antippen, fertig. Alles wird aus dem Hot Wheels Wiki übernommen, und das Fenster bleibt fürs nächste Auto offen.</p></div><button class="x" data-close aria-label="Schließen">×</button></div>
  <form id="wf" class="tools" style="margin-top:0"><input id="w-q" type="search" placeholder="z. B. Skyline oder HKG12" value="${esc(o.q||'')}" aria-label="Modellname oder Toy-Code" autocomplete="off"><button class="solid" type="submit">Suchen</button></form>
+ <div class="acts" style="margin-top:0"><span class="ghost filebtn">Toy-Code fotografieren<input id="w-cam" type="file" accept="image/*" capture="environment"></span><span class="mute small" style="align-self:center">Rückseite der Karte</span></div>
  ${o.barcode?`<p class="mute small" style="margin:0">Barcode ${esc(o.barcode)} wird beim Hinzufügen mitgespeichert.</p>`:''}
  <div class="status" id="w-msg" role="status"></div><div id="w-out"></div>
  <div class="acts"><button class="ghost" id="w-manual" type="button">Nicht dabei? Selbst eintragen</button></div>`);
@@ -287,12 +311,18 @@ function wikiAdd(o={}){
    msg('Welches Modell meinst du?');
    out.innerHTML=`<div class="list">${pages.map((p,i)=>`<button class="line pg" type="button" data-wpage="${i}"><div><b>${esc(p)}</b></div><div class="r" aria-hidden="true">›</div></button>`).join('')}</div>`;
   }catch(e){msg('Hot Wheels Wiki nicht erreichbar. Prüf die Verbindung.')}}
- out.onclick=e=>{const pb=e.target.closest('[data-wpage]');if(pb){openPage(pages[+pb.dataset.wpage]);return}
+ out.onclick=e=>{const cb=e.target.closest('[data-wcode]');if(cb){$('#w-q').value=cb.dataset.wcode;search(cb.dataset.wcode);return}
+  const pb=e.target.closest('[data-wpage]');if(pb){openPage(pages[+pb.dataset.wpage]);return}
   const ab=e.target.closest('[data-wadd]');if(!ab)return;const i=+ab.dataset.wadd,v=vers[i],ws=ab.dataset.wst;
   cars.push(blank({name:v.page,series:v.series||'',edition:rangeOf(v),year:+v.year||'',colour:v.color||'',code:firstCode(v.toy),th:specialOf(v),img:v.photo||'',imgTried:true,status:ws,barcode:o.barcode||'',}));
   save();render();added.add(vk(v));const sc=out.scrollTop;draw($('.vhead b')?.textContent||v.page,$('.vhead + p')?.textContent||'');out.scrollTop=sc;
   msg(`${v.page} (${v.color||v.year}) ${ws==='hunting'?'steht jetzt auf der Jagdliste':'ist jetzt in der Sammlung'}. Nächstes Auto suchen oder schließen.`)};
  $('#wf').onsubmit=e=>{e.preventDefault();search($('#w-q').value)};
+ $('#w-cam').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;msg(OCR_WAIT);out.innerHTML='';
+  let codes;try{codes=await readToyCode(file)}catch(_){msg(OCR_FAIL);return}
+  if(!codes.length){msg(OCR_NONE);return}
+  if(codes.length===1){$('#w-q').value=codes[0];search(codes[0]);return}
+  msg('Welcher Code ist es?');out.innerHTML=`<div class="acts" style="margin-top:0">${codes.map(c=>`<button class="ghost" type="button" data-wcode="${esc(c)}">${esc(c)}</button>`).join('')}</div>`};
  $('#w-manual').onclick=()=>{const qv=$('#w-q').value.trim();editor(blank({status:st,barcode:o.barcode||'',name:isToyCode(qv)?'':qv,code:isToyCode(qv)?qv.toUpperCase():''}),true)};
  if(o.q)search(o.q);else setTimeout(()=>$('#w-q').focus(),60);
 }
@@ -475,15 +505,21 @@ const blank=(o={})=>({id:uid(),name:'',series:'',edition:'Mainline',year:new Dat
 /* shop check */
 function scan(){
  open(`<div class="head"><div><h2>Auto prüfen</h2><p class="mute" style="margin:6px 0 0">Foto vom Barcode, oder Nummer, Namen oder Toy-Code eintippen.</p></div><button class="x" data-close aria-label="Schließen">×</button></div>
- <div class="acts" style="margin-top:0"><span class="solid filebtn">Barcode fotografieren<input id="s-file" type="file" accept="image/*" capture="environment"></span></div>
+ <div class="acts" style="margin-top:0"><span class="solid filebtn">Barcode fotografieren<input id="s-file" type="file" accept="image/*" capture="environment"></span><span class="ghost filebtn">Toy-Code fotografieren<input id="s-toy" type="file" accept="image/*" capture="environment"></span></div>
+ <p class="mute small" style="margin:8px 0 0">Der Toy-Code ist genauer: Ein Barcode gilt oft für mehrere Autos.</p>
  <form id="sf" class="tools" style="margin-top:14px"><input id="s-q" type="search" placeholder="Barcode, Name oder Toy-Code" aria-label="Barcode, Name oder Toy-Code"><button class="ghost" type="submit">Prüfen</button></form>
  <div class="status" id="s-msg"></div><div id="s-out"></div>`);
  $('#s-file').onchange=async e=>{const file=e.target.files[0];if(!file)return;$('#s-msg').textContent='Barcode wird gelesen…';try{const code=await readCode(file);$('#s-q').value=code;$('#s-msg').textContent='Barcode '+code;check(code)}catch(_){$('#s-msg').textContent='Nicht lesbar. Näher und gerader fotografieren oder die Nummer unter dem Barcode eintippen.'}};
  $('#sf').onsubmit=e=>{e.preventDefault();check($('#s-q').value)};
+ $('#s-toy').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;$('#s-msg').textContent=OCR_WAIT;$('#s-out').innerHTML='';
+  let codes;try{codes=await readToyCode(file)}catch(_){$('#s-msg').textContent=OCR_FAIL;return}
+  if(!codes.length){$('#s-msg').textContent=OCR_NONE;return}
+  const code=codes.find(c=>cars.some(x=>norm(x.code)===norm(c)))||codes[0];
+  $('#s-q').value=code;$('#s-msg').textContent='Toy-Code '+code+(codes.length>1?' (auch erkannt: '+codes.filter(c=>c!==code).join(', ')+')':'');check(code)};
 }
 function check(raw){
  const s=String(raw).trim();if(!s)return;const digits=/^\d{6,}$/.test(s.replace(/\s/g,''));const t=norm(s);
- const hits=cars.filter(c=>c.status!=='sold'&&(digits?norm(c.barcode)===t:(norm(c.code)===t||norm(c.name).includes(t))));
+ const hits=cars.filter(c=>c.status!=='sold'&&(digits?norm(c.barcode)===t:(norm(c.code)===t||(!isToyCode(s)&&norm(c.name).includes(t)))));
  const own=hits.filter(c=>c.status==='owned'),hu=hits.filter(c=>c.status==='hunting');
  const li=c=>`<button class="line" data-open="${esc(c.id)}" style="margin-top:8px"><div class="thumb">${vis(c)}</div><div><b>${esc(c.name)}</b><span class="mute small">${esc(c.colour||'')}${c.year?' · '+esc(c.year):''}</span></div><div class="r">${c.value?eur(num(c.value)):''}</div></button>`;
  let h='';
